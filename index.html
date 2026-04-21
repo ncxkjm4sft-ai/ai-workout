@@ -1,0 +1,298 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!DOCTYPE html>
+<html>
+<head>
+  <title>FitAI Pro</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, sans-serif;
+      background: #0b0b0b;
+      color: white;
+    }
+
+    canvas {
+      position: fixed;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    video { display:none; }
+
+    .header {
+      position: fixed;
+      top: 0;
+      width: 100%;
+      padding: 20px;
+      font-size: 22px;
+      font-weight: bold;
+      background: rgba(0,0,0,0.5);
+      backdrop-filter: blur(12px);
+      z-index: 10;
+    }
+
+    .home, .stats {
+      padding-top: 80px;
+      padding-bottom: 100px;
+    }
+
+    .card {
+      margin: 15px;
+      padding: 20px;
+      border-radius: 20px;
+      background: linear-gradient(135deg,#1e1e1e,#2a2a2a);
+    }
+
+    .counter {
+      position: fixed;
+      top: 45%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 90px;
+      font-weight: bold;
+      z-index: 10;
+    }
+
+    .status {
+      position: fixed;
+      top: 80px;
+      right: 20px;
+      padding: 8px 15px;
+      border-radius: 20px;
+      z-index: 10;
+    }
+
+    .nav {
+      position: fixed;
+      bottom: 0;
+      width: 100%;
+      display: flex;
+      justify-content: space-around;
+      padding: 15px;
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(12px);
+      z-index: 10;
+    }
+
+    button {
+      margin-top: 10px;
+      padding: 10px 20px;
+      border-radius: 20px;
+      border: none;
+      font-weight: bold;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="header">FitAI Pro</div>
+
+<!-- HOME -->
+<div id="home" class="home">
+  <div class="card">💪 Bicep Curls <br><button onclick="startWorkout('curls')">Start</button></div>
+  <div class="card">🏋️ Squats <br><button onclick="startWorkout('squats')">Start</button></div>
+  <div class="card">🔥 Shoulder Press <br><button onclick="startWorkout('press')">Start</button></div>
+</div>
+
+<!-- STATS -->
+<div id="stats" class="stats" style="display:none;"></div>
+
+<!-- WORKOUT -->
+<div id="counter" class="counter" style="display:none;">0</div>
+<div id="status" class="status" style="display:none;">Tracking</div>
+
+<video class="input_video"></video>
+<canvas class="output_canvas"></canvas>
+
+<!-- NAV -->
+<div class="nav">
+  <div onclick="showHome()">🏠 Home</div>
+  <div onclick="showStats()">📊 Stats</div>
+  <div onclick="resetCounter()">🔄 Reset</div>
+</div>
+
+<script>
+const videoElement = document.querySelector('.input_video');
+const canvasElement = document.querySelector('.output_canvas');
+const canvasCtx = canvasElement.getContext('2d');
+
+let counter = 0;
+let stage = "down";
+let currentExercise = null;
+let lastElbowX = null;
+
+function startWorkout(ex){
+  currentExercise = ex;
+  counter = 0;
+
+  document.getElementById("home").style.display="none";
+  document.getElementById("stats").style.display="none";
+  document.getElementById("counter").style.display="block";
+  document.getElementById("status").style.display="block";
+}
+
+function showHome(){
+  if(counter>0) saveWorkout();
+
+  document.getElementById("home").style.display="block";
+  document.getElementById("stats").style.display="none";
+  document.getElementById("counter").style.display="none";
+  document.getElementById("status").style.display="none";
+}
+
+function showStats(){
+  const statsDiv = document.getElementById("stats");
+  const history = JSON.parse(localStorage.getItem("workouts")) || [];
+
+  statsDiv.innerHTML = "<h2 style='padding:20px;'>Workout History</h2>";
+
+  history.reverse().forEach(w=>{
+    statsDiv.innerHTML += `
+      <div class="card">
+        ${w.exercise.toUpperCase()}<br>
+        Reps: ${w.reps}<br>
+        <small>${w.date}</small>
+      </div>`;
+  });
+
+  document.getElementById("home").style.display="none";
+  statsDiv.style.display="block";
+}
+
+function resetCounter(){
+  counter=0;
+  document.getElementById("counter").innerText=counter;
+}
+
+function saveWorkout(){
+  let history = JSON.parse(localStorage.getItem("workouts")) || [];
+
+  history.push({
+    exercise: currentExercise,
+    reps: counter,
+    date: new Date().toLocaleString()
+  });
+
+  localStorage.setItem("workouts", JSON.stringify(history));
+}
+
+function calculateAngle(a,b,c){
+  const rad = Math.atan2(c.y-b.y,c.x-b.x)-Math.atan2(a.y-b.y,a.x-b.x);
+  let angle = Math.abs(rad*180/Math.PI);
+  if(angle>180) angle=360-angle;
+  return angle;
+}
+
+function onResults(results){
+  canvasElement.width = window.innerWidth;
+  canvasElement.height = window.innerHeight;
+
+  canvasCtx.clearRect(0,0,canvasElement.width,canvasElement.height);
+  canvasCtx.drawImage(results.image,0,0,canvasElement.width,canvasElement.height);
+
+  if(results.poseLandmarks && currentExercise){
+    const lm = results.poseLandmarks;
+    let angle;
+    let status="Good";
+    let color="green";
+
+    if(currentExercise==="curls"){
+      const shoulder=lm[12];
+      const elbow=lm[14];
+      const wrist=lm[16];
+
+      angle = calculateAngle(shoulder,elbow,wrist);
+
+      if(lastElbowX && Math.abs(elbow.x-lastElbowX)>0.05){
+        status="Keep elbow steady";
+        color="orange";
+      }
+
+      lastElbowX=elbow.x;
+
+      if(angle>150) stage="down";
+
+      if(angle<50 && stage==="down"){
+        if(status==="Good") counter++;
+        stage="up";
+      }
+
+      if(angle>120 && stage==="up"){
+        status="Extend fully";
+        color="orange";
+      }
+    }
+
+    if(currentExercise==="squats"){
+      angle = calculateAngle(lm[24],lm[26],lm[28]);
+
+      if(angle>160) stage="up";
+
+      if(angle<90 && stage==="up"){
+        counter++;
+        stage="down";
+      }
+
+      if(angle>110){
+        status="Go lower";
+        color="orange";
+      }
+    }
+
+    if(currentExercise==="press"){
+      angle = calculateAngle(lm[12],lm[14],lm[16]);
+
+      if(angle<90) stage="down";
+
+      if(angle>160 && stage==="down"){
+        counter++;
+        stage="up";
+      }
+
+      if(angle<140){
+        status="Push higher";
+        color="orange";
+      }
+    }
+
+    document.getElementById("counter").innerText=counter;
+    document.getElementById("status").innerText=status;
+    document.getElementById("status").style.background=color;
+
+    drawConnectors(canvasCtx,lm,POSE_CONNECTIONS,{color:'#00FF00'});
+    drawLandmarks(canvasCtx,lm,{color:'#FF0000'});
+  }
+}
+
+const pose = new Pose({
+  locateFile:(file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+});
+
+pose.setOptions({
+  modelComplexity:1,
+  smoothLandmarks:true,
+  minDetectionConfidence:0.5,
+  minTrackingConfidence:0.5
+});
+
+pose.onResults(onResults);
+
+const camera = new Camera(videoElement,{
+  onFrame: async()=>{ await pose.send({image:videoElement}); },
+  width:640,
+  height:480
+});
+
+camera.start();
+</script>
+
+</body>
+</html>
